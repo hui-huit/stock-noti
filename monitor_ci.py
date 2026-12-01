@@ -63,30 +63,46 @@ def save_state(state):
 
 
 def fetch_toyvengers_products(page):
-    page.goto(TOYVENGERS_URL, wait_until="domcontentloaded", timeout=30000)
-    page.wait_for_timeout(3500)
-    page.mouse.wheel(0, 800)
-    page.wait_for_timeout(1500)
-
-    soup = BeautifulSoup(page.content(), "html.parser")
+    urls_to_try = [
+        TOYVENGERS_URL,
+        "https://smartstore.naver.com/toyvengers",
+    ]
     products = {}
 
-    for a_tag in soup.find_all("a", href=re.compile(r"/products/\d+")):
-        href = a_tag.get("href", "")
-        match = re.search(r"/products/(\d+)", href)
-        if not match:
-            continue
-        prod_id = match.group(1)
-        title = a_tag.get_text(" ", strip=True)
-        if not title or len(title) < 2:
-            parent = a_tag.find_parent(["li", "div"])
-            if parent:
-                title = parent.get_text(" ", strip=True)[:60]
-        if title:
-            products[prod_id] = {
-                "title": title,
-                "url": f"https://smartstore.naver.com/toyvengers/products/{prod_id}",
-            }
+    for target_url in urls_to_try:
+        page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+        try:
+            page.wait_for_selector("a[href*='/products/']", timeout=10000)
+        except Exception:
+            pass
+        page.wait_for_timeout(2500)
+        page.mouse.wheel(0, 800)
+        page.wait_for_timeout(1200)
+
+        soup = BeautifulSoup(page.content(), "html.parser")
+        for a_tag in soup.find_all("a", href=re.compile(r"/products/\d+")):
+            href = a_tag.get("href", "")
+            match = re.search(r"/products/(\d+)", href)
+            if not match:
+                continue
+            prod_id = match.group(1)
+            title = a_tag.get_text(" ", strip=True)
+            if not title or len(title) < 2:
+                img = a_tag.find("img", alt=True)
+                if img and img.get("alt"):
+                    title = img["alt"].strip()
+            if not title or len(title) < 2:
+                parent = a_tag.find_parent(["li", "div"])
+                if parent:
+                    title = parent.get_text(" ", strip=True)[:60]
+            if title:
+                products[prod_id] = {
+                    "title": title[:80],
+                    "url": f"https://smartstore.naver.com/toyvengers/products/{prod_id}",
+                }
+        if products:
+            break
+
     return products
 
 
@@ -137,7 +153,6 @@ def fetch_mercari_products(page, search_url):
         item_id = match.group(1)
         full_url = href if href.startswith("http") else f"https://jp.mercari.com{href}"
 
-        # aria-label 또는 이미지 alt, 내부 텍스트 순으로 상품명/가격 추출
         label = a_tag.get("aria-label", "").strip()
         if not label:
             img = a_tag.find("img", alt=True)
@@ -172,7 +187,6 @@ def main():
         page = context.new_page()
 
         try:
-            # 1. 토이벤져스
             current_toy = fetch_toyvengers_products(page)
             if initialized and current_toy:
                 for pid, info in current_toy.items():
@@ -183,7 +197,6 @@ def main():
             if current_toy:
                 known_toy.update(current_toy)
 
-            # 2. 포켓몬스토어
             current_poke = fetch_pokemon_available(page)
             if initialized and current_poke:
                 for url, title in current_poke.items():
@@ -194,7 +207,6 @@ def main():
             if current_poke is not None:
                 known_poke = current_poke
 
-            # 3. 메루카리 검색 결과 3종
             total_mercari_found = 0
             for target in MERCARI_SEARCHES:
                 label_name = target["name"]
